@@ -138,15 +138,124 @@ jobs:
           -f guides/optimized-baseline/scheduler/optimized-baseline.values.yaml \
           -n ${NAMESPACE} --version v1.5.0
 
+        # kube-prometheus-stack: mirror WVA deploy/lib/deploy_prometheus_kube_stack.sh on this cluster.
+        # + deploy/lib/llm_d_nightly_install.sh CKS patch: nodeExporter.enabled=false (same as upstream nightly).
+        # Env names match WVA deploy/install.sh defaults (PROMETHEUS_SECRET_NAME=prometheus-web-tls, etc.).
+        MONITORING_NAMESPACE="${NAMESPACE}-monitoring"
+        PROMETHEUS_SECRET_NAME=prometheus-web-tls
+        PROMETHEUS_PORT=9090
+        PROM_RESOURCE=kube-prometheus-stack-prometheus
+        kubectl create namespace "${MONITORING_NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f -
+        helm uninstall wva-nightly -n "${MONITORING_NAMESPACE}" 2>/dev/null || true
+        helm repo add prometheus-community https://prometheus-community.github.io/helm-charts 2>/dev/null || true
+        helm repo update prometheus-community
+        openssl req -x509 -newkey rsa:2048 -nodes \
+          -keyout /tmp/prometheus-tls.key \
+          -out /tmp/prometheus-tls.crt \
+          -days 365 \
+          -subj "/CN=prometheus" \
+          -addext "subjectAltName=DNS:${PROM_RESOURCE}.${MONITORING_NAMESPACE}.svc.cluster.local,DNS:${PROM_RESOURCE}.${MONITORING_NAMESPACE}.svc,DNS:prometheus,DNS:localhost"
+        kubectl create secret tls "${PROMETHEUS_SECRET_NAME}" \
+          --cert=/tmp/prometheus-tls.crt \
+          --key=/tmp/prometheus-tls.key \
+          -n "${MONITORING_NAMESPACE}" \
+          --dry-run=client -o yaml | kubectl apply -f -
+        rm -f /tmp/prometheus-tls.key /tmp/prometheus-tls.crt
+        HELM_PROM_EC=0
+        helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+          -n "${MONITORING_NAMESPACE}" \
+          --set prometheus.prometheusSpec.serviceMonitorSelectorNilUsesHelmValues=false \
+          --set prometheus.prometheusSpec.podMonitorSelectorNilUsesHelmValues=false \
+          --set prometheus.service.type=ClusterIP \
+          --set prometheus.service.port="${PROMETHEUS_PORT}" \
+          --set prometheus.prometheusSpec.web.tlsConfig.cert.secret.name="${PROMETHEUS_SECRET_NAME}" \
+          --set prometheus.prometheusSpec.web.tlsConfig.cert.secret.key=tls.crt \
+          --set prometheus.prometheusSpec.web.tlsConfig.keySecret.name="${PROMETHEUS_SECRET_NAME}" \
+          --set prometheus.prometheusSpec.web.tlsConfig.keySecret.key=tls.key \
+          --set grafana.enabled=false \
+          --set alertmanager.enabled=false \
+          --set nodeExporter.enabled=false \
+          --timeout=10m \
+          --wait || HELM_PROM_EC=$?
+        if [ "${HELM_PROM_EC}" != 0 ]; then
+          echo "::group::WVA nightly Prometheus helm failed (mirror deploy_prometheus_kube_stack.sh)"
+          kubectl get prometheus,statefulset,pods -n "${MONITORING_NAMESPACE}" -o wide 2>/dev/null || true
+          kubectl describe prometheus "${PROM_RESOURCE}" -n "${MONITORING_NAMESPACE}" || true
+          kubectl describe pods -n "${MONITORING_NAMESPACE}" -l "operator.prometheus.io/name=${PROM_RESOURCE}" || true
+          kubectl logs -n "${MONITORING_NAMESPACE}" -l "operator.prometheus.io/name=${PROM_RESOURCE}" --all-containers=true --tail=200 --prefix=true 2>/dev/null || true
+          kubectl get events -n "${MONITORING_NAMESPACE}" --sort-by='.lastTimestamp' | tail -40 || true
+          echo "::endgroup::"
+          exit 1
+        fi
+
         # Kustomization validation dry run
         kubectl kustomize guides/workload-autoscaling/wva-config/platform/cks >/dev/null
 
-        # apply WVA assets
+        # apply WVA assets (ConfigMap PROMETHEUS_BASE_URL default matches llm-d-nightly-wva; align if NAMESPACE differs)
         kubectl apply -k guides/workload-autoscaling/wva-config/platform/cks
+        PROM_URL="https://${PROM_RESOURCE}.${MONITORING_NAMESPACE}.svc.cluster.local:9090"
+        kubectl patch configmap workload-variant-autoscaler-wva-variantautoscaling-config \
+          -n "${WVA_DEPLOY_NS}" --type merge \
+          -p "$(jq -nc --arg u "${PROM_URL}" '{"data":{"PROMETHEUS_BASE_URL":$u}}')"
+
+        # Base kustomize watches llm-d-optimized-baseline; nightly workloads live in ${NAMESPACE}.
+        # Do not hardcode args[N]: upstream WVA chart order can change. Use one replica on CKS so
+        # kubectl wait Available is not blocked waiting for a second controller pod on busy GPU nodes.
+        PATCH_JSON=$(kubectl get deployment workload-variant-autoscaler-controller-manager -n "${WVA_DEPLOY_NS}" -o json | jq --arg ns "${NAMESPACE}" '
+          (.spec.template.spec.containers | map(.name == "manager") | index(true)) as $ci |
+          (.spec.template.spec.containers[$ci].args | to_entries | map(select(.value | startswith("--watch-namespace="))) | .[0].key) as $ai |
+          if ($ci | type) != "number" then error("manager container not found")
+          elif ($ai | type) != "number" then error("watch-namespace arg not found")
+          else
+            [
+              {"op":"replace","path":"/spec/replicas","value":1},
+              {"op":"replace","path":("/spec/template/spec/containers/" + ($ci|tostring) + "/args/" + ($ai|tostring)), "value":("--watch-namespace=" + $ns)}
+            ]
+          end')
+        kubectl patch deployment workload-variant-autoscaler-controller-manager \
+          -n "${WVA_DEPLOY_NS}" --type=json -p "${PATCH_JSON}"
+        # One restart wave after NP + watch-namespace patch avoids stuck dual ReplicaSets (surge + CrashLoop).
+        kubectl rollout restart deployment/workload-variant-autoscaler-controller-manager \
+          -n "${WVA_DEPLOY_NS}"
+        # RollingUpdate + CrashLoop can leave an older ReplicaSet pod for days; keep newest RS only.
+        kubectl get rs -n "${WVA_DEPLOY_NS}" -o json | jq -r '
+          [.items[]
+           | select(any(.metadata.ownerReferences[]?; .kind=="Deployment" and .name=="workload-variant-autoscaler-controller-manager"))
+          ]
+          | sort_by(.metadata.creationTimestamp)
+          | reverse
+          | .[1:]
+          | .[]
+          | .metadata.name
+        ' | while read -r rsname; do
+          [ -n "${rsname}" ] || continue
+          echo "Deleting stale ReplicaSet ${rsname}"
+          kubectl delete rs "${rsname}" -n "${WVA_DEPLOY_NS}" --wait=false 2>/dev/null || true
+        done
 
         # Validate WVA controller is ready, then apply autoscaling resources
+        echo "--- $(date -u +%H:%M:%SZ) waiting for WVA controller Available (${WVA_DEPLOY_NS}, timeout=900s) ---"
+        kubectl get deployment workload-variant-autoscaler-controller-manager -n "${WVA_DEPLOY_NS}" -o wide 2>/dev/null || true
+        kubectl get pods -n "${WVA_DEPLOY_NS}" -l 'app.kubernetes.io/name=workload-variant-autoscaler,control-plane=controller-manager' -o wide 2>/dev/null || true
         kubectl wait deployment/workload-variant-autoscaler-controller-manager \
-          -n "${WVA_DEPLOY_NS}" --for=condition=Available --timeout=300s
+          -n "${WVA_DEPLOY_NS}" --for=condition=Available --timeout=900s &
+        WVA_AVAILABLE_WAIT_PID=$!
+        while kill -0 "${WVA_AVAILABLE_WAIT_PID}" 2>/dev/null; do
+          echo "--- $(date -u +%H:%M:%SZ) still waiting for WVA controller Available ---"
+          kubectl get deployment workload-variant-autoscaler-controller-manager -n "${WVA_DEPLOY_NS}" -o wide 2>/dev/null || true
+          kubectl get pods -n "${WVA_DEPLOY_NS}" -l 'app.kubernetes.io/name=workload-variant-autoscaler,control-plane=controller-manager' -o wide 2>/dev/null || true
+          sleep 30
+        done
+        wait "${WVA_AVAILABLE_WAIT_PID}"
+        WVA_AVAILABLE_EC=$?
+        if [ "${WVA_AVAILABLE_EC}" != 0 ]; then
+          echo "::group::WVA controller not Available (CKS debug)"
+          kubectl describe deployment workload-variant-autoscaler-controller-manager -n "${WVA_DEPLOY_NS}" || true
+          kubectl get pods -n "${WVA_DEPLOY_NS}" -l 'app.kubernetes.io/name=workload-variant-autoscaler,control-plane=controller-manager' -o wide || true
+          kubectl logs -n "${WVA_DEPLOY_NS}" -l 'app.kubernetes.io/name=workload-variant-autoscaler,control-plane=controller-manager' --tail=400 --all-containers=true --prefix=true || true
+          echo "::endgroup::"
+          exit 1
+        fi
         kubectl apply -k guides/workload-autoscaling/optimized-baseline-autoscaling -n "${NAMESPACE}"
         kubectl get variantautoscaling,hpa -n "${NAMESPACE}"
       accelerator_type: H100

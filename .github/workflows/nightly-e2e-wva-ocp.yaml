@@ -151,9 +151,29 @@ jobs:
         # apply WVA assets
         kubectl apply -k guides/workload-autoscaling/wva-config/platform/ocp
 
+        # Base kustomize watches llm-d-optimized-baseline; nightly workloads live in ${NAMESPACE}.
+        # Do not hardcode args[4]: upstream WVA chart arg order can change.
+        PATCH_JSON=$(kubectl get deployment workload-variant-autoscaler-controller-manager -n "${WVA_DEPLOY_NS}" -o json | jq --arg ns "${NAMESPACE}" '
+          (.spec.template.spec.containers | map(.name == "manager") | index(true)) as $ci |
+          (.spec.template.spec.containers[$ci].args | to_entries | map(select(.value | startswith("--watch-namespace="))) | .[0].key) as $ai |
+          if ($ci | type) != "number" then error("manager container not found")
+          elif ($ai | type) != "number" then error("watch-namespace arg not found")
+          else
+            [{"op":"replace","path":("/spec/template/spec/containers/" + ($ci|tostring) + "/args/" + ($ai|tostring)), "value":("--watch-namespace=" + $ns)}]
+          end')
+        kubectl patch deployment workload-variant-autoscaler-controller-manager \
+          -n "${WVA_DEPLOY_NS}" --type=json -p "${PATCH_JSON}"
+
         # Validate WVA controller is ready, then apply autoscaling resources
         kubectl wait deployment/workload-variant-autoscaler-controller-manager \
-          -n "${WVA_DEPLOY_NS}" --for=condition=Available --timeout=300s
+          -n "${WVA_DEPLOY_NS}" --for=condition=Available --timeout=300s || (
+          echo "::group::WVA controller not Available (OCP debug)"
+          kubectl describe deployment workload-variant-autoscaler-controller-manager -n "${WVA_DEPLOY_NS}" || true
+          kubectl get pods -n "${WVA_DEPLOY_NS}" -l 'app.kubernetes.io/name=workload-variant-autoscaler,control-plane=controller-manager' -o wide || true
+          kubectl logs -n "${WVA_DEPLOY_NS}" -l 'app.kubernetes.io/name=workload-variant-autoscaler,control-plane=controller-manager' --tail=400 --all-containers=true --prefix=true || true
+          echo "::endgroup::"
+          exit 1
+        )
         kubectl apply -k guides/workload-autoscaling/optimized-baseline-autoscaling -n "${NAMESPACE}"
         kubectl get variantautoscaling,hpa -n "${NAMESPACE}"
       accelerator_type: H100
