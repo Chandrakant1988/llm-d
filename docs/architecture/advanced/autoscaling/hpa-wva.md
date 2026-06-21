@@ -282,6 +282,28 @@ spec:
   variantCost: "15.0"
 ```
 
+
+### Autoscaling Across Multiple InferencePools
+
+![WVA Across Multiple InferencePools](wva-multi-pool-architecture.svg)
+
+WVA operates per-cluster or per-namespace, not per InferencePool. A single WVA
+controller monitors all InferencePools in its watch scope and can make
+optimization decisions across them together.
+
+By default, the `CostAwareOptimizer` evaluates each InferencePool independently.
+When `enableLimiter: true` is set, WVA switches to the `GreedyByScoreOptimizer`,
+which considers all eligible InferencePools in its watch scope and fair-shares
+available GPU resources based on priority scores. This is useful when multiple
+models share a fixed GPU budget and independent per-pool scaling would lead to
+one pool holding resources another pool needs.
+
+> **Note:** Cross-pool re-scaling — where one pool actively scales down to free
+> capacity for another — is not yet supported.
+
+For setup instructions and manifests, see the
+[multi-InferencePool guide](../../../../guides/workload-autoscaling/multi-inferencepool/README.wva-multi-pool.md).
+
 ## Configuration
 
 WVA uses a layered configuration system. Configuration sources are resolved in the following precedence: **CLI flags > environment variables > config file > ConfigMap > defaults**.
