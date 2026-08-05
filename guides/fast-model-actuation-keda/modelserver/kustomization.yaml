@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Applied with `kubectl apply -n ${NAMESPACE} -k ...`. The FMA CRs and requester
+# below are namespaced with no namespace of their own, so they land in the apply
+# namespace. The KEDA layer is pulled in via ../keda/overlays/ocp so a single
+# `apply -k modelserver/` brings up the model server AND its autoscaler together
+# (this is what the benchmark's kustomize standup applies).
+#
+# The OCP overlay pins `namespace: llm-d-fast-model-actuation-keda`, so deploy
+# this guide into that namespace (the guide default) to keep the requester and
+# the KEDA resources aligned. On generic Kubernetes, remove the
+# `../keda/overlays/ocp` line below and follow the "generic Kubernetes" note in
+# the guide README (copy the prometheus-token and apply keda/base separately).
+resources:
+  - inferenceserverconfig.yaml
+  - launcherconfig.yaml
+  - launcherpopulationpolicy.yaml
+  - ../requester
+  - ../keda/overlays/ocp
