@@ -147,8 +147,12 @@ helm install ${RELEASE_NAME} \
 
 Apply the Kustomize overlays for your chosen topology:
 
+Choose the overlay matching your infrastructure provider:
+- **GKE**: Deploys on GKE using Dynamic Resource Allocation (DRA) and DRANet (RoCE) as the default high-performance path. Ensure the cluster is configured accordingly (see [Cluster Pre-provisioning](../../pd-disaggregation/README.md#gke-cluster-pre-provisioning-with-dra--rdmaroce)).
+- **CoreWeave**: Deploys on CoreWeave.
+
 ```bash
-export INFRA_PROVIDER=gke # base | gke
+export INFRA_PROVIDER=base # base | coreweave | gke
 kubectl apply -n ${NAMESPACE} -k ${REPO_ROOT}/guides/${GUIDE_PATH}/modelserver/gpu/vllm/${TOPOLOGY}/${INFRA_PROVIDER}/
 ```
 
