@@ -3,4 +3,4 @@ kind: Component
 images:
   - name: REPLACE_MODEL_SERVER_IMAGE
     newName: ghcr.io/vcave/rocm/atom-dev
-    newTag: "20260802"
+    newTag: "20260819"
