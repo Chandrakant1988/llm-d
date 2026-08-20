@@ -467,6 +467,32 @@ class TestLauncher(unittest.TestCase):
                 launcher.main()
             self.assertIn("vLLM must be installed to run snapshot launcher", str(ctx.exception))
 
+    def test_launcher_api_server_not_importable_warning(self):
+        from docker.scripts.snapshot import launcher
+
+        with patch.dict("sys.modules", {"vllm.entrypoints.openai.api_server": None}), \
+             patch("docker.scripts.snapshot.launcher.logger") as mock_logger:
+            result = launcher._hook_api_server()
+            self.assertFalse(result)
+            mock_logger.warning.assert_called_once()
+            self.assertIn("vLLM API server is not importable", mock_logger.warning.call_args[0][0])
+
+    def test_launcher_hook_api_server_success(self):
+        from docker.scripts.snapshot import launcher
+
+        mock_api_server = MagicMock()
+        mock_api_server.build_app = MagicMock(return_value="app")
+        modules = {
+            "vllm": MagicMock(),
+            "vllm.entrypoints": MagicMock(),
+            "vllm.entrypoints.openai": MagicMock(api_server=mock_api_server),
+            "vllm.entrypoints.openai.api_server": mock_api_server,
+        }
+        with patch.dict("sys.modules", modules):
+            result = launcher._hook_api_server()
+            self.assertTrue(result)
+            self.assertIsNotNone(mock_api_server.build_app)
+
 
 if __name__ == "__main__":
     unittest.main()
