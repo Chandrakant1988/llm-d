@@ -74,7 +74,7 @@ spec:
     metadata:
       serverAddress: "https://llmd-kube-prometheus-stack-prometheus.llm-d-monitoring.svc.cluster.local:9090"
       query: |
-        sum(llm_d_epp_request_running{model_name="Qwen/Qwen3-0.6B"})
+        sum(llm_d_epp_request_running{model_name="Qwen/Qwen3-32B"})
       # Target running requests per replica.
       threshold: "16"
       activationThreshold: "0"

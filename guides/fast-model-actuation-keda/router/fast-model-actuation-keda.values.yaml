@@ -45,4 +45,4 @@ router:
     # Keep llm-d.ai/model in sync with inferenceserverconfig.yaml.
     matchLabels:
       llm-d.ai/guide: "fast-model-actuation-keda"
-      llm-d.ai/model: "qwen3-0.6b"
+      llm-d.ai/model: "qwen3-32b"

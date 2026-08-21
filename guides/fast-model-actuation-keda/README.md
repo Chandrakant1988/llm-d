@@ -26,8 +26,8 @@ This is the recommended saturation signal for llm-d autoscaling (`llm_d_epp_flow
 
 | Parameter                | Value                                                        |
 | ------------------------ | ------------------------------------------------------------ |
-| Model                    | [Qwen/Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B)    |
-| Requester replicas       | 1 (KEDA floor) … 4 (KEDA ceiling)                            |
+| Model                    | [Qwen/Qwen3-32B](https://huggingface.co/Qwen/Qwen3-32B)      |
+| Requester replicas       | 1 (KEDA floor) … 2 (KEDA ceiling)                            |
 | Launcher count           | 1 (per matching GPU node)                                    |
 | GPUs per requester pod   | 1                                                            |
 | Scale metric (primary)   | `llm_d_epp_flow_control_pool_saturation` (threshold `0.7`)   |
@@ -85,11 +85,11 @@ export NAMESPACE=llm-d-fast-model-actuation-keda
 export MONITORING_NAMESPACE=llm-d-monitoring
 export FMA_VERSION=0.6.4
 export FMA_CHART_INSTANCE_NAME=fma
-export MODEL=Qwen/Qwen3-0.6B
+export MODEL=Qwen/Qwen3-32B
 export CURL_TEST_IMAGE=cfmanteiga/alpine-bash-curl-jq:latest
 export BENCHMARK_REF=main
-export HARNESS=nop
-export WORKLOAD=nop.yaml
+export HARNESS=inference-perf
+export WORKLOAD=shared_prefix_synthetic_heavy.yaml
 export GATEWAY_CLASS=epponly # options: epponly, gke, agentgateway, istio
 ```
 <!-- guide:env.static end -->
@@ -258,7 +258,7 @@ kubectl rollout status deployment/fma-requester -n ${NAMESPACE} --timeout=300s
 <!-- guide:deploy.modelserver end -->
 
 > [!NOTE]
-> This guide uses [Qwen/Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B), which is publicly accessible and does not require a HuggingFace token.
+> This guide uses [Qwen/Qwen3-32B](https://huggingface.co/Qwen/Qwen3-32B), which is publicly accessible and does not require a HuggingFace token. It is sized to saturate a single 80 GB GPU, so KEDA's saturation trigger does real work under load (a smaller model drains the queue too fast for the saturation signal to fire).
 
 > [!NOTE]
 > `launcherCount` is **per matching node**. Setting `launcherCount: 1` creates one launcher pod on each node labeled `nvidia.com/gpu.present: "true"`. Only launchers bound to a requesting pod actually start a vLLM instance.

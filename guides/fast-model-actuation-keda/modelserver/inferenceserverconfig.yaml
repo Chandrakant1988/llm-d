@@ -5,7 +5,7 @@ metadata:
 spec:
   modelServerConfig:
     port: 8000
-    options: "--model Qwen/Qwen3-0.6B --enable-sleep-mode --gpu-memory-utilization 0.9"
+    options: "--model Qwen/Qwen3-32B --enable-sleep-mode --no-enable-prefix-caching --gpu-memory-utilization 0.95 --max-model-len 16000 --kv-cache-memory 11259300148 --tensor-parallel-size 1"
     env_vars:
       VLLM_LOGGING_LEVEL: "INFO"
       HF_HOME: "/tmp/hf_cache"
@@ -19,5 +19,5 @@ spec:
       VLLM_USE_V1: "1"
     labels:
       llm-d.ai/guide: "fast-model-actuation-keda"
-      llm-d.ai/model: "qwen3-0.6b"
+      llm-d.ai/model: "qwen3-32b"
   launcherConfigName: "fma-launcher"

@@ -34,12 +34,22 @@ on:
       harness:
         description: 'Harness to be used during "run" operation ("inference-perf", "guidellm", "inferencemax", "vllm-benchmark", "nop")'
         required: false
-        default: 'nop'
+        default: 'inference-perf'
         type: 'string'
       workload:
         description: 'Workload profile to be used during "run" operation (check list under "workload/profiles")'
         required: false
-        default: 'nop.yaml'
+        default: 'shared_prefix_synthetic_heavy.yaml'
+        type: 'string'
+      wait_timeout:
+        description: 'Timeout (s) to wait for benchmark pods to complete. 32B warm-under-load runs need more than the reusable default (1200s); matches the benchmark FMA warm arm.'
+        required: false
+        default: '5400'
+        type: 'string'
+      standup_timeout:
+        description: 'Timeout (s) for standup. The first launcher warm-loads Qwen3-32B on bind, so raise above the reusable default (2400s).'
+        required: false
+        default: '3600'
         type: 'string'
       cleanup:
         description: 'Cleanup the llm-d stack stood up by this workflow'
@@ -89,8 +99,10 @@ jobs:
       monitoring_enabled: ${{ inputs.monitoring_enabled || 'true' }}
       dry_run: ${{ inputs.dry_run || 'false' }}
       verbose: ${{ inputs.verbose || 'false' }}
-      harness: ${{ inputs.harness || 'nop' }}
-      workload: ${{ inputs.workload || 'nop.yaml' }}
+      harness: ${{ inputs.harness || 'inference-perf' }}
+      workload: ${{ inputs.workload || 'shared_prefix_synthetic_heavy.yaml' }}
+      wait_timeout: ${{ inputs.wait_timeout || '5400' }}
+      standup_timeout: ${{ inputs.standup_timeout || '3600' }}
       cleanup: ${{ inputs.cleanup || 'true' }}
     secrets: inherit
 
