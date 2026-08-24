@@ -1,0 +1,23 @@
+apiVersion: fma.llm-d.ai/v1alpha1
+kind: InferenceServerConfig
+metadata:
+  name: fma-isc
+spec:
+  modelServerConfig:
+    port: 8000
+    options: "--model Qwen/Qwen3-32B --enable-sleep-mode --no-enable-prefix-caching --gpu-memory-utilization 0.95 --max-model-len 16000 --kv-cache-memory 11259300148 --tensor-parallel-size 1"
+    env_vars:
+      VLLM_LOGGING_LEVEL: "INFO"
+      HF_HOME: "/tmp/hf_cache"
+      # FMA hot start wakes a sleeping vLLM via /wake_up (and sleeps it via
+      # /sleep). Those admin endpoints only exist when vLLM runs in dev mode,
+      # so without VLLM_SERVER_DEV_MODE=1 the requester cannot hot-start and
+      # every actuation falls back to a warm/cold start.
+      VLLM_SERVER_DEV_MODE: "1"
+      # --enable-sleep-mode requires the v1 engine; pin it so sleep/wake work
+      # regardless of the image's default engine selection.
+      VLLM_USE_V1: "1"
+    labels:
+      llm-d.ai/guide: "fast-model-actuation-keda"
+      llm-d.ai/model: "qwen3-32b"
+  launcherConfigName: "fma-launcher"
