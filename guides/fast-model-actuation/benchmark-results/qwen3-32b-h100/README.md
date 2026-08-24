@@ -74,7 +74,7 @@ trigger queries, metric source, and plugin set are the guide's defaults.
 Pod startup is the mechanism behind the rest: 183 s (baseline, cold model load)
 → 102 s (warm, new vLLM on a live launcher) → 4 s (hot, wake a sleeping vLLM).
 Because scale-up relief arrives ~45× faster in the hot path, queues never build
-and **P99 TTFT falls 76%** — from 102.5 s to 24.3 s. The cost is 26% more average
+and **P99 TTFT falls 76%** — from 102.5 s to 24.3 s. The cost is ~26% more average
 replicas: the hot path scales out sooner precisely because it can.
 
 P99 ITL is flat across all three (~431-438 ms/tok), which is expected: once a
@@ -136,8 +136,8 @@ The same mechanism holds, more sharply: pod startup 158 s → 96 s → 7 s, and
 scales out on the first sign of backlog, the hot path drives the flow-control
 queue almost to zero (41.1 → 0.2) and holds average queue depth at 0.3.
 
-That responsiveness costs more capacity than the saturation triggers did: **56%
-more average replicas** (2.53 → 3.93, versus +26% under saturation), and KV cache
+That responsiveness costs more capacity than the saturation triggers did: **~55%
+more average replicas** (2.53 → 3.93, versus ~26% under saturation), and KV cache
 utilization drops to 31.2% as load spreads across more replicas. Queue-based
 scaling buys lower latency by running warmer.
 
