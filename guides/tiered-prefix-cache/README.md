@@ -180,7 +180,7 @@ This path adds a shared filesystem tier using vLLM's native multi-tier offloadin
 First, provision the PVC. See [Storage Backends](#storage-backends) to configure a `StorageClass` for your environment.
 
 ```bash
-export STORAGE_CLASS="" # cluster default if empty; or e.g. "lustre" / "efs-sc"
+export STORAGE_CLASS="" # cluster default if empty; or e.g. "lustre-class" / "efs-sc" / "azurelustre-class"
 envsubst < ${REPO_ROOT}/guides/tiered-prefix-cache/manifests/pvc.yaml | kubectl apply -n ${NAMESPACE} -f -
 ```
 
@@ -287,8 +287,9 @@ The filesystem tier works with any storage system that exposes a ReadWriteMany P
 
 | Backend | StorageClass | Setup |
 | ------- | ------------ | ----- |
-| GCP Lustre (GKE) | `lustre` | [GCP Lustre guide](./manifests/backends/lustre/README.md) |
+| GCP Lustre (GKE) | `lustre-class` | [GCP Lustre guide](./manifests/backends/lustre/README.md) |
 | AWS EFS | `efs-sc` | [EFS guide](./manifests/backends/aws/README.md) |
+| Azure Managed Lustre (AKS) | `azurelustre-class` | [Azure Managed Lustre guide](./manifests/backends/azure/README.md) |
 
 The connector does not evict data from the shared tier. Capacity is managed by the storage system or by an external controller — a reference PVC evictor is available in the [llm-d-kv-cache repository](https://github.com/llm-d/llm-d-kv-cache).
 
