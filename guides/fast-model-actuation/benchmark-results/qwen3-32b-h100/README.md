@@ -1,8 +1,8 @@
 # EPP+KEDA+FMA Benchmark Report
 
-Three actuation paths, measured under KEDA saturation-based and queue-based
-autoscaling. Both sections compare the same passes, which differ only in **who
-owns the model-server lifecycle**:
+Three actuation paths, measured under KEDA [saturation-based][guide] and
+[queue-based][queue-guide] autoscaling. Both sections compare the same passes,
+which differ only in **who owns the model-server lifecycle**:
 
 | Pass | Model load |
 |---|---|
