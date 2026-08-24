@@ -1,0 +1,47 @@
+router:
+  extraServicePorts:
+    - name: http
+      port: 80
+      protocol: TCP
+      targetPort: 8081
+
+  inferencePool:
+    failureMode: FailOpen
+
+  epp:
+    pluginsConfigFile: "i2i-sglang.yaml"
+    pluginsCustomConfig:
+      i2i-sglang.yaml: |
+        apiVersion: inference.networking.x-k8s.io/v1alpha1
+        kind: EndpointPickerConfig
+        plugins:
+        - name: openaiParser
+          type: openai-parser
+        - name: passthroughParser
+          type: passthrough-parser
+        # SGLang's diffusion server publishes no metrics, so the only load-aware
+        # signal available is the EPP's own count of dispatched, not-yet-complete
+        # requests. Its inflight-load-producer is a default producer.
+        - name: activeRequest
+          type: active-request-scorer
+        - name: maxScore
+          type: max-score-picker
+        schedulingProfiles:
+        - name: default
+          plugins:
+          - pluginRef: activeRequest
+          - pluginRef: maxScore
+        requestHandler:
+          parsers:
+          - pluginRef: openaiParser
+          - pluginRef: passthroughParser
+        # SGLang's diffusion server mounts no /metrics route. Without this
+        # opt-out the EPP polls the 404 continuously, and no scorer here reads
+        # backend metrics anyway.
+        dataLayer:
+          injectDefaults: false
+
+  modelServers:
+    matchLabels:
+      llm-d.ai/guide: "diffusion-serving-i2i"
+    protocol: http

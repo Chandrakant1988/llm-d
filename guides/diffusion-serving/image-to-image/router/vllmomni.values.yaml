@@ -1,0 +1,47 @@
+router:
+  extraServicePorts:
+    - name: http
+      port: 80
+      protocol: TCP
+      targetPort: 8081
+
+  inferencePool:
+    failureMode: FailOpen
+
+  epp:
+    pluginsConfigFile: "i2i-vllmomni.yaml"
+    pluginsCustomConfig:
+      i2i-vllmomni.yaml: |
+        apiVersion: inference.networking.x-k8s.io/v1alpha1
+        kind: EndpointPickerConfig
+        plugins:
+        - name: openaiParser
+          type: openai-parser
+        - name: passthroughParser
+          type: passthrough-parser
+        # Scores on the EPP's own count of dispatched, not-yet-complete requests.
+        # It updates at dispatch time, unlike the engine's num_requests_running
+        # gauge, which lags arrival by seconds. Its inflight-load-producer is a
+        # default producer.
+        - name: activeRequest
+          type: active-request-scorer
+        - name: maxScore
+          type: max-score-picker
+        schedulingProfiles:
+        - name: default
+          plugins:
+          - pluginRef: activeRequest
+          - pluginRef: maxScore
+        requestHandler:
+          parsers:
+          - pluginRef: openaiParser
+          - pluginRef: passthroughParser
+        # vLLM-Omni serves /metrics, but under a vllm_omni: prefix the default
+        # extractor does not match, and no scorer here reads backend metrics.
+        dataLayer:
+          injectDefaults: false
+
+  modelServers:
+    matchLabels:
+      llm-d.ai/guide: "diffusion-serving-i2i"
+    protocol: http
