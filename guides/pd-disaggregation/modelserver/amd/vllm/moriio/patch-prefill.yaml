@@ -1,0 +1,205 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prefill
+spec:
+  replicas: 1
+  template:
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: modelserver
+          command: ["vllm", "serve"]
+          args:
+            # Model id resolved via HF Hub using the llm-d-hf-token
+            # Secret. Operators with locally-staged weights should add
+            # a per-cluster overlay that mounts a hostPath / PVC at
+            # /models/DeepSeek-V3 and replaces this argument with that
+            # path (and re-enables HF_HUB_OFFLINE below).
+            - "deepseek-ai/DeepSeek-V3"
+            - "--served-model-name=deepseek-ai/DeepSeek-V3"
+            - "--disable-uvicorn-access-log"
+            - "--tensor-parallel-size=1"
+            # Wide-EP: 8 DP ranks all local to this single pod (no
+            # cross-pod DP), one OAI front-end per rank.
+            - "--data-parallel-size=8"
+            - "--data-parallel-size-local=8"
+            - "--api-server-count=8"
+            - "--enable-expert-parallel"
+            # Prefill is throughput-bound (large prompt batches), so
+            # use the MoRI high-throughput InterNodeV1 kernels.
+            - "--all2all-backend=mori_high_throughput"
+            # block-size=16 is the smallest value known to be stable
+            # on the current MoRI-IO + AITER-MLA stack.
+            - "--block-size=16"
+            # Leave headroom for MoRI-IO RDMA + MoRI-EP all2all
+            # buffers. The vLLM default of 0.9 is too aggressive on
+            # MI300X for DeepSeek-V3 with EP=8.
+            - "--gpu-memory-utilization=0.75"
+            # Pin the KV cache to a predictable 20 GB rather than
+            # letting vLLM auto-size from gpu-memory-utilization.
+            # Pairs with the lower utilization above.
+            - "--kv-cache-memory-bytes=20000000000"
+            - "--no-enable-prefix-caching"
+            - "--max-model-len=32768"
+            # Eager decode for stability. Operators may flip to
+            # PIECEWISE in a per-cluster overlay if desired.
+            - "--compilation-config"
+            - '{"cudagraph_mode":"NONE"}'
+            - "--kv-transfer-config"
+            # proxy_ip / proxy_ping_port refer to the moriio-zmq-proxy
+            # ClusterIP Service declared in moriio-zmq-proxy.yaml;
+            # workers reach it via in-cluster DNS even though the pod
+            # runs hostNetwork=true (dnsPolicy=ClusterFirstWithHostNet
+            # above wires the cluster DNS resolver in).
+            #
+            # Required keys per moriio_common.py::MoRIIOConfig.from_vllm_config.
+            - '{"kv_connector":"MoRIIOConnector","kv_role":"kv_producer","kv_connector_extra_config":{"proxy_ip":"moriio-zmq-proxy","proxy_ping_port":"10001","http_port":"8000","handshake_port":"6301","notify_port":"61005"}}'
+          env:
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            # vLLM HEAD-checks HF Hub on startup for the latest
+            # config/tokenizer manifest. Wire HF_TOKEN from the
+            # recipe-managed Secret so the lookup is authenticated and
+            # not rate-limited.
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: llm-d-hf-token
+                  key: HF_TOKEN
+            - name: HUGGING_FACE_HUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: llm-d-hf-token
+                  key: HF_TOKEN
+            # MoRIIOConnector defaults to WRITE mode; "0" means "not
+            # READ" and pairs with the routing sidecar's
+            # --moriio-write-mode flag.
+            - name: VLLM_MORIIO_CONNECTOR_READ_MODE
+              value: "0"
+            # First-boot DSV3 weight download plus DP=8 AITER JIT
+            # warm-up exceeds the upstream 600s engine-ready timeout.
+            # Tune down once weights are staged.
+            - name: VLLM_ENGINE_READY_TIMEOUT_S
+              value: "7200"
+            - name: VLLM_USE_V1
+              value: "1"
+            - name: VLLM_ROCM_USE_AITER
+              value: "1"
+            - name: VLLM_ROCM_USE_AITER_MOE
+              value: "1"
+            - name: VLLM_USE_AITER_TRITON_FUSED_MOE
+              value: "1"
+            - name: VLLM_ROCM_USE_AITER_PAGED_ATTN
+              value: "0"
+            - name: VLLM_ROCM_USE_AITER_RMSNORM
+              value: "1"
+            - name: VLLM_USE_AITER_TRITON_SILU_MUL
+              value: "0"
+            # Use TRITON_MLA rather than the AITER mla_a8w8 kernel
+            # for stability with EP=8 + MoRI-IO. Pair with
+            # VLLM_CUDAGRAPH_MODE=NONE.
+            - name: VLLM_ROCM_USE_AITER_MLA
+              value: "0"
+            - name: VLLM_CUDAGRAPH_MODE
+              value: "NONE"
+            - name: HSA_ENABLE_SDMA
+              value: "1"
+            - name: HSA_FORCE_FINE_GRAIN_PCIE
+              value: "1"
+            # MoRI shmem heap size (16 GiB). Read by the MoRI library
+            # at init for the EP all2all path. The library default is
+            # too small for DeepSeek-V3 with DP=EP=8.
+            - name: MORI_SHMEM_HEAP_SIZE
+              value: "17179869184"
+          ports:
+            - containerPort: 8000
+              name: vllm
+              protocol: TCP
+            - containerPort: 6301
+              name: mori-handshake
+              protocol: TCP
+            - containerPort: 61005
+              name: mori-notify
+              protocol: TCP
+          resources:
+            limits:
+              cpu: "200"
+              memory: 1500Gi
+              amd.com/gpu: "8"
+              rdma/ib: "1"
+            requests:
+              cpu: "200"
+              memory: 1500Gi
+              amd.com/gpu: "8"
+              rdma/ib: "1"
+          securityContext:
+            privileged: true
+            capabilities:
+              add: ["IPC_LOCK", "SYS_PTRACE", "NET_RAW"]
+          volumeMounts:
+            - mountPath: /dev/shm
+              name: shm
+            - mountPath: /.cache
+              name: torch-compile-cache
+            - mountPath: /dev/kfd
+              name: dev-kfd
+            - mountPath: /dev/dri
+              name: dev-dri
+            - mountPath: /dev/infiniband
+              name: dev-ib
+            - mountPath: /sys/class/infiniband
+              name: sys-class-ib
+              readOnly: true
+            - mountPath: /sys/class/net
+              name: sys-class-net
+              readOnly: true
+          # The upstream llm-d-modelservice chart's probe block
+          # references a named container port "modelserver" that the
+          # chart never creates on the container, so kubelet errors
+          # with `strconv.Atoi: parsing "modelserver": invalid syntax`
+          # and the kubelet kills the container after the liveness
+          # threshold is reached. Override every probe with an
+          # explicit numeric port (8000 = vLLM API server, since
+          # prefill has hostNetwork=true and no routing sidecar).
+          startupProbe:
+            httpGet: { path: /v1/models, port: 8000 }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 240
+          livenessProbe:
+            httpGet: { path: /health, port: 8000 }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /v1/models, port: 8000 }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 12
+      volumes:
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Gi
+        - name: torch-compile-cache
+          emptyDir: {}
+        - name: dev-kfd
+          hostPath:
+            path: /dev/kfd
+        - name: dev-dri
+          hostPath:
+            path: /dev/dri
+        - name: dev-ib
+          hostPath:
+            path: /dev/infiniband
+        - name: sys-class-ib
+          hostPath:
+            path: /sys/class/infiniband
+        - name: sys-class-net
+          hostPath:
+            path: /sys/class/net
